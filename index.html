@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Liquid Glass GL 示範</title>
+<style>
+/* ---- 引擎需要的樣式（照抄即可） ---- */
+.lg-lens{display:none}
+[data-lg]>.lg-lens{display:block;position:absolute!important;inset:auto;z-index:-2!important;margin:0!important;padding:0!important;border:0!important;
+  overflow:hidden;pointer-events:none;transform:none!important}
+.lg-lens>canvas{display:block;width:100%;height:100%}
+[data-lg]:has(>.lg-lens){-webkit-backdrop-filter:none!important;backdrop-filter:none!important;isolation:isolate}
+[data-lg~=static]:has(>.lg-lens){position:relative}
+[data-lg~=pseudo]:has(>.lg-lens)::before{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+[data-lg]>.lg-lens.lg-sticky{position:sticky!important;display:block;width:0;height:0;overflow:visible}
+[data-lg]>.lg-lens.lg-sticky>canvas{position:absolute}
+.lg-stage{display:block;position:fixed;left:0;top:0;z-index:-1;margin:0;border:0;pointer-events:none}
+[data-lg~=flow]{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+/* 元件玻璃（開關、滑桿） */
+.lgc-canvas{position:absolute;pointer-events:none;z-index:3}
+.lgc-wrap{position:relative;display:inline-flex;vertical-align:middle;flex:0 0 auto;align-items:center;align-self:center}
+.lgc-wrap.lgc-range{display:block;width:100%}
+[data-lgc=on]::after,[data-lgc=on]::before{opacity:0!important}
+[data-lgc=on]:not(input){position:relative}
+input.ios-switch[data-lgc=on]{background:transparent!important;aspect-ratio:137/60;width:auto!important}
+.ios-range[data-lgc=on]{background:transparent!important;height:calc(var(--lgc-track-h)*2.125 + 8px)!important}
+.ios-range[data-lgc=on]::-webkit-slider-thumb{opacity:0}
+.ios-range[data-lgc=on]::-moz-range-thumb{opacity:0}
+/* 分頁列透鏡 */
+.glass-tabs{position:relative}
+.glass-tabs>.tab-lens{position:absolute;left:0;top:0;z-index:0;box-sizing:border-box;margin:0;pointer-events:none}
+.glass-tabs>.tab-lens[hidden]{display:none}
+
+/* ---- 示範頁自己的外觀 ---- */
+:root{color-scheme:dark;--glass:blur(14px) saturate(1.6)}
+*{box-sizing:border-box}
+/* body 不要設不透明底色：它會蓋住 z-index 為負的桌布與玻璃畫布。 */
+html{background:#0b1020}
+body{margin:0;color:#fff;font:16px/1.6 system-ui,-apple-system,"Segoe UI","PingFang TC","Microsoft JhengHei",sans-serif}
+.wallpaper{position:fixed;inset:0;z-index:-2;background-color:#0b1020;background-image:
+  radial-gradient(circle at 18% 22%,#ff5f6d 0 14%,transparent 14.5%),
+  radial-gradient(circle at 78% 18%,#ffc371 0 10%,transparent 10.5%),
+  radial-gradient(circle at 62% 70%,#36d1dc 0 17%,transparent 17.5%),
+  radial-gradient(circle at 12% 82%,#a770ef 0 12%,transparent 12.5%),
+  radial-gradient(ellipse at 50% 50%,#1d2b64 0%,#0b1020 75%),
+  linear-gradient(135deg,#141e30,#243b55)}
+main{max-width:860px;margin:0 auto;padding:48px 20px 120px;display:grid;gap:20px}
+.card{padding:22px 24px;border-radius:28px;background-color:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);
+  -webkit-backdrop-filter:var(--glass);backdrop-filter:var(--glass);box-shadow:0 12px 32px rgba(0,0,0,.25)}
+.card h1,.card h2{margin:0 0 6px;font-weight:700}
+.card h1{font-size:28px}
+.card h2{font-size:18px}
+.card p{margin:0;color:rgba(255,255,255,.78)}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px}
+.tall{min-height:180px}
+.glass-tabs{display:flex;gap:2px;width:max-content;max-width:100%;padding:4px;border-radius:999px;background-color:rgba(255,255,255,.08);
+  border:1px solid rgba(255,255,255,.14);-webkit-backdrop-filter:var(--glass);backdrop-filter:var(--glass)}
+.glass-tabs>button{position:relative;z-index:1;min-width:88px;min-height:38px;padding:0 16px;border:0;border-radius:999px;background:transparent;
+  color:inherit;font:inherit;font-weight:600;cursor:pointer}
+.glass-tabs:not([data-lens])>button.active{background:rgba(10,132,255,.85)}
+.glass-tabs>.tab-lens{border-radius:999px;border:1px solid rgba(10,132,255,.85);background-color:rgba(10,132,255,.42);
+  -webkit-backdrop-filter:var(--glass);backdrop-filter:var(--glass)}
+.field{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:14px}
+.ios-switch{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:51px;height:31px;margin:0;border-radius:16px;
+  background:rgba(120,120,128,.32);cursor:pointer;transition:background .2s;--lgc-on:#34c759;--lgc-off:rgba(120,120,128,.32)}
+.ios-switch::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;transition:transform .2s}
+.ios-switch:checked{background:#34c759}
+.ios-switch:checked::after{transform:translateX(20px)}
+.ios-range{-webkit-appearance:none;appearance:none;display:block;width:100%;height:30px;margin:0;border-radius:9px;background:rgba(120,120,128,.24);
+  --lgc-fill:#3291ff;--lgc-rest:rgba(120,120,128,.24);--lgc-track-h:12px}
+.status{font-size:14px;color:rgba(255,255,255,.7)}
+</style>
+</head>
+<body>
+<div class="wallpaper" aria-hidden="true"></div>
+<main>
+  <section class="card">
+    <h1>Liquid Glass GL</h1>
+    <p>WebGL 折射玻璃：邊緣依 Snell 定律折射並帶色散，磨砂沿用元素自己的 <code>backdrop-filter</code>。</p>
+    <p class="status" id="status">檢查中…</p>
+  </section>
+
+  <nav class="glass-tabs" aria-label="示範分頁">
+    <button type="button" class="active">總覽</button>
+    <button type="button">卡片</button>
+    <button type="button">控制項</button>
+  </nav>
+
+  <div class="row">
+    <section class="card tall"><h2>折射</h2><p>靠近邊緣的桌布會被往內折，紅、藍各偏一點。</p></section>
+    <section class="card tall"><h2>磨砂</h2><p>模糊半徑、飽和度、亮度取自 CSS。</p></section>
+    <section class="card tall"><h2>捲動</h2><p>捲動頁面時玻璃與桌布保持對齊。</p></section>
+  </div>
+
+  <section class="card">
+    <h2>控制項</h2>
+    <label class="field"><span>開關</span><input type="checkbox" class="ios-switch" aria-label="示範開關" checked></label>
+    <div class="field"><span>滑桿</span></div>
+    <input type="range" class="ios-range" aria-label="示範滑桿" min="0" max="100" value="40">
+  </section>
+
+  <section class="card tall"><h2>更多內容</h2><p>往下捲動看看玻璃怎麼跟著頁面走。</p></section>
+  <section class="card tall"><h2>備援</h2><p>瀏覽器沒有 WebGL2 時，這些卡片仍保留 CSS 的 backdrop-filter 磨砂。</p></section>
+</main>
+<script src="glass.js"></script>
+<script>
+  const status = document.getElementById('status');
+  const GLASS = '.card,.glass-tabs,.tab-lens';
+
+  function paint() {
+    requestAnimationFrame(() => {
+      if (!LiquidGlassGL.ok()) { status.textContent = 'WebGL 玻璃未啟用，改用 CSS 磨砂。'; return; }
+      LiquidGlassGL.sync('demo', [...document.querySelectorAll(GLASS)]);
+      status.textContent = 'WebGL 玻璃已啟用。';
+    });
+  }
+
+  LiquidGlassGL.onFail(() => { status.textContent = 'WebGL 玻璃已停用，改用 CSS 磨砂。'; });
+  LiquidGlassControls.observe(document);
+
+  // 分頁切換：只改 .active，透鏡由 LiquidGlassTabs 滑過去。
+  for (const tab of document.querySelectorAll('.glass-tabs > button')) {
+    tab.addEventListener('click', () => {
+      for (const other of tab.parentNode.querySelectorAll('button')) other.classList.toggle('active', other === tab);
+    });
+  }
+
+  LiquidGlassTabs.scan(document);
+  paint();
+</script>
+</body>
+</html>
