@@ -126,6 +126,13 @@
     }
     return canvas;
   }
+  // 頁面設了 scrollbar-gutter:stable 而目前沒有捲軸時，Chrome 的 documentElement.clientWidth 仍回報整個視窗寬，
+  // 實際版面（html、fixed 元素）卻少了預留的捲軸寬度。共用畫布若照 clientWidth 開，會被 max-width:100% 壓窄，
+  // 整片玻璃水平縮小、越右邊越往左偏。改以 html 的實際排版寬度為準（比 clientWidth 窄時）。
+  function pageWidth(){
+    const de=document.documentElement,c=de.clientWidth||innerWidth,w=de.getBoundingClientRect().width;
+    return w>0&&w<c?w:c;
+  }
   // 桌布來源依序：.wallpaper 元素；.console-wallpaper 元素（有背景圖時）；body::before 的背景。底色取頁面的底色。
   function wall(){
     const base=own=>[own,getComputedStyle(document.body).backgroundColor,getComputedStyle(document.documentElement).backgroundColor]
@@ -137,7 +144,7 @@
     const w=document.querySelector('.console-wallpaper'),c=w&&getComputedStyle(w);
     // 底色：桌布元素自己有底色就用（例如 iframe 裡 body 是透明的，底色直接設在桌布元素上），否則取頁面的底色。
     if(c&&c.display!=='none'&&c.backgroundImage!=='none')return copy(c,w.getBoundingClientRect(),base(c.backgroundColor),c.boxShadow);
-    const p=getComputedStyle(document.body,'::before'),vw=document.documentElement.clientWidth,vh=innerHeight;
+    const p=getComputedStyle(document.body,'::before'),vw=pageWidth(),vh=innerHeight;
     if(p.display==='none'||p.content==='none'||p.backgroundImage==='none')
       return {rect:new DOMRect(0,0,vw,vh),look:{backgroundImage:'none',backgroundColor:base(null),boxShadow:'none'}};
     const left=parseFloat(p.left)||0,top=parseFloat(p.top)||0;
@@ -329,7 +336,7 @@
   }
   // 共用畫布對齊畫面：緩衝區＝畫面 CSS 尺寸×dpr，掛在 body 最後（同為 z-index:-1 時畫在桌布上面）。
   function stage(){
-    const c=S.canvas,dpr=Math.min(2,devicePixelRatio||1),vw=document.documentElement.clientWidth||innerWidth,full=Math.max(innerHeight,document.documentElement.clientHeight);
+    const c=S.canvas,dpr=Math.min(2,devicePixelRatio||1),vw=pageWidth(),full=Math.max(innerHeight,document.documentElement.clientHeight);
     const vh=S.band?Math.min(full,S.band.h):full;
     const W=Math.max(1,Math.round(vw*dpr)),H=Math.max(1,Math.round(vh*dpr));
     if(c.width!==W||c.height!==H){c.width=W;c.height=H;c.style.width=W/dpr+'px';c.style.height=H/dpr+'px';}
