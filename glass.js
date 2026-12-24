@@ -1,19 +1,22 @@
-// Liquid Glass GL：WebGL 液態玻璃引擎（LiquidGlassGL）、元件玻璃（LiquidGlassControls）與分頁列透鏡（LiquidGlassTabs）。
-// 單檔、零相依。MIT License。
+// Liquid Glass GL 1.1.0: a WebGL liquid glass engine (LiquidGlassGL), glass controls (LiquidGlassControls) and a tab bar lens (LiquidGlassTabs).
+// Single file, no dependencies. MIT License.
 /* liquid-glass-gl:begin */
-// ---- 液態玻璃 WebGL 引擎（LiquidGlassGL）。
-// 做法與光影參考 liquidglass.onemorethink.dev（github.com/bilalgursen/liquid-glass，MIT License）：
-// 一個共用的 WebGL2 環境畫所有玻璃。畫布 .lg-stage 鋪在桌布正上方（z-index:-1），每幀擺到目前捲動位置的畫面範圍（absolute，跟著頁面捲動，
-// 所以捲動時由合成器和元件一起搬動，不會晚一幀拖影）。跟著頁面捲動的玻璃（flow）直接畫在這張畫布上，玻璃的外形與取樣位置每幀跟著元件重畫，
-// 而且每幀不必再複製（手機上複製 WebGL 畫布很慢，捲動時玻璃會跟不上）。元件原本的底色由 CSS 疊在畫布上面。
-// flow 玻璃的邊緣光影（亮線、高光、內陰影）只和外形有關，畫進元件自己的 <canvas>（.lg-lens，元件的最後一個子元素；元件本身可捲動時是黏住的第一個子元素），跟著元件捲動、邊框不拖影。
-// 固定、黏住或對話框裡的玻璃（overlay）會蓋在其他內容上，整塊玻璃都複製進自己的 <canvas>。
-// 捲動容器（例如橫向捲動的列）會裁掉 flow 玻璃超出的部分。
-// 桌布（圖片、CSS 漸層、壓暗的內陰影）先畫成紋理，再依各元件原本的 backdrop-filter（模糊、飽和度、亮度）算好磨砂版本。
-// 每幀只算：邊緣依 Snell 定律折射（含色散）、元件底色（含外層玻璃的底色與模糊）、靠邊內陰影、邊緣亮線與朝光源的斜面高光。
-// 光影強度用 CSS 變數 --lg-gl-rim／--lg-gl-shine／--lg-gl-disp／--lg-gl-shade 調；--lg-gl-frost 是模糊倍率（1＝照 backdrop-filter，越小越通透）；
-// --lg-gl-bezel 是邊緣折射帶的最大寬度（px，預設 18），--lg-gl-depth 是折射強度倍率（預設 1）。
-// 引擎只看得到桌布、看不到頁面內容；WebGL 不可用、桌布畫不出來或 GPU 環境遺失時，拿掉所有畫布，元件留 CSS 的 backdrop-filter 磨砂。
+// ---- WebGL liquid glass engine (LiquidGlassGL).
+// The approach and lighting follow liquidglass.onemorethink.dev (github.com/bilalgursen/liquid-glass, MIT License).
+// One shared WebGL2 context draws all glass. Its canvas, .lg-stage, lies right above the wallpaper (z-index:-1) and is moved to the visible part of
+// the page every frame. It is absolute, so the compositor scrolls it together with the elements and nothing trails behind. Glass that scrolls with
+// the page ("flow") is drawn straight onto this canvas, which avoids a copy per frame (copying a WebGL canvas is slow on phones). The element's own
+// background color is painted on top by CSS.
+// The rim light of flow glass (edge line, highlight, inner shadow) depends only on its shape, so it goes into the element's own <canvas>: .lg-lens,
+// the last child, or a sticky first child when the element itself scrolls. It moves with the element.
+// Fixed, sticky or dialog glass ("overlay") covers other content, so the whole pane is copied into its own <canvas>.
+// Scroll containers clip the flow glass inside them.
+// The wallpaper (images, CSS gradients, a dimming inset shadow) is rendered to a texture, then frosted per element from its backdrop-filter.
+// Each frame computes refraction at the edges by Snell's law with dispersion, the background tint including outer glass, inner shadow, rim and highlight.
+// Tune with --lg-gl-rim, --lg-gl-shine, --lg-gl-disp and --lg-gl-shade; --lg-gl-frost scales the blur (1 = as in backdrop-filter, lower is clearer);
+// --lg-gl-bezel is the widest refraction band in px (default 18) and --lg-gl-depth scales the refraction (default 1).
+// The engine sees only the wallpaper, not the page. Without WebGL, or if the wallpaper cannot be drawn or the GPU context is lost, all canvases are
+// removed and the elements keep their CSS backdrop-filter.
 (()=>{
   'use strict';
   if(window.LiquidGlassGL)return;
@@ -35,7 +38,7 @@
     if(v[0]==='#')return [parseInt(v.slice(1,3),16),parseInt(v.slice(3,5),16),parseInt(v.slice(5,7),16),1];
     const n=v.match(/[\d.]+/g)?.map(Number)||[0,0,0,0];return [n[0],n[1],n[2],n[3]??1];
   };
-  // 色標：補齊沒寫的位置；全透明的色標借鄰近色標的顏色（Canvas 不在預乘空間內插，否則會帶出一圈灰黑）。
+  // Color stops: fill in missing positions. Fully transparent stops borrow the neighbouring color, since Canvas does not interpolate premultiplied and would leave a gray halo.
   function addStops(grad,parts,length){
     const stops=[];
     for(const part of parts){
@@ -99,7 +102,7 @@
       img.onload=()=>done(img);img.onerror=()=>done(null);img.src=url;}));
     return S.images.get(url);
   };
-  // 桌布（CSS 背景各層）畫進一張 Canvas2D；scale 是每個 CSS 像素對應幾個紋理像素。畫不出來就回傳 null。
+  // Paint the wallpaper (CSS background layers) onto a Canvas2D; scale is texture pixels per CSS pixel. Returns null if it cannot be drawn.
   async function paperRaster(source,scale){
     const {rect,look}=source,w=rect.width,hgt=rect.height,canvas=document.createElement('canvas');
     canvas.width=Math.max(2,Math.round(w*scale));canvas.height=Math.max(2,Math.round(hgt*scale));
@@ -118,7 +121,7 @@
       const x=at(place[0]||'50%',w-dw),y=at(place[1]||'50%',hgt-dh);if(Number.isNaN(x+y))return null;
       g.drawImage(img,x,y,dw,dh);
     }
-    // 桌布若用一圈大範圍的 inset box-shadow 壓暗：等於整片蓋一層顏色。
+    // A very large inset box-shadow used to dim the wallpaper equals one flat color layer.
     for(const shade of splitTop(look.boxShadow&&look.boxShadow!=='none'?look.boxShadow:'')){
       if(!/\binset\b/.test(shade))continue;
       const color=/^(?:[a-z-]+\([^)]*\)|#[0-9a-f]+|[a-z]+)/i.exec(shade.replace(/\binset\b/,'').trim())?.[0],len=shade.match(/-?[\d.]+px/g)?.map(parseFloat)||[];
@@ -126,31 +129,40 @@
     }
     return canvas;
   }
-  // 頁面設了 scrollbar-gutter:stable 而目前沒有捲軸時，Chrome 的 documentElement.clientWidth 仍回報整個視窗寬，
-  // 實際版面（html、fixed 元素）卻少了預留的捲軸寬度。共用畫布若照 clientWidth 開，會被 max-width:100% 壓窄，
-  // 整片玻璃水平縮小、越右邊越往左偏。改以 html 的實際排版寬度為準（比 clientWidth 窄時）。
+  // With scrollbar-gutter:stable and no scrollbar, Chrome still reports the full window as documentElement.clientWidth, although the layout loses the
+  // reserved gutter. A canvas that wide gets squeezed by max-width:100%, shifting glass further left the closer it is to the right edge.
+  // Use the actual layout width of html when it is smaller.
   function pageWidth(){
     const de=document.documentElement,c=de.clientWidth||innerWidth,w=de.getBoundingClientRect().width;
     return w>0&&w<c?w:c;
   }
-  // 桌布來源依序：.wallpaper 元素；.console-wallpaper 元素（有背景圖時）；body::before 的背景。底色取頁面的底色。
+  // While an iPhone page rubber-bands, fixed elements look still but getBoundingClientRect moves with the bounce, so the background inside the glass
+  // would slide the wrong way. A zero-size element fixed at the top left measures that offset; fixed glass and wallpaper subtract it. It is 0 otherwise.
+  function drift(){
+    let n=S.probe;
+    if(!n){n=S.probe=document.createElement('i');n.setAttribute('aria-hidden','true');n.style.cssText='position:fixed;left:0;top:0;width:0;height:0;margin:0;pointer-events:none;visibility:hidden';}
+    if(n.parentNode!==document.body)document.body.append(n);
+    const r=n.getBoundingClientRect();return [r.left,r.top];
+  }
+  const still=r=>{const [x,y]=drift();return new DOMRect(r.left-x,r.top-y,r.width,r.height);};
+  // Wallpaper, in order: a .wallpaper element, a .console-wallpaper element with a background image, the background of body::before. The base color comes from the page.
   function wall(){
     const base=own=>[own,getComputedStyle(document.body).backgroundColor,getComputedStyle(document.documentElement).backgroundColor]
       .find(v=>v&&rgba(v)[3]>0)||'#000';
     const copy=(s,rect,color,shadow)=>({rect,look:{backgroundImage:s.backgroundImage,backgroundSize:s.backgroundSize,
       backgroundPosition:s.backgroundPosition,backgroundColor:color,boxShadow:shadow}});
     const app=document.querySelector('.wallpaper');
-    if(app){const c=getComputedStyle(app);return copy(c,app.getBoundingClientRect(),base(c.backgroundColor),'none');}
+    if(app){const c=getComputedStyle(app);return copy(c,still(app.getBoundingClientRect()),base(c.backgroundColor),'none');}
     const w=document.querySelector('.console-wallpaper'),c=w&&getComputedStyle(w);
-    // 底色：桌布元素自己有底色就用（例如 iframe 裡 body 是透明的，底色直接設在桌布元素上），否則取頁面的底色。
-    if(c&&c.display!=='none'&&c.backgroundImage!=='none')return copy(c,w.getBoundingClientRect(),base(c.backgroundColor),c.boxShadow);
+    // Base color: the wallpaper element's own if it has one (e.g. in an iframe with a transparent body), otherwise the page's.
+    if(c&&c.display!=='none'&&c.backgroundImage!=='none')return copy(c,still(w.getBoundingClientRect()),base(c.backgroundColor),c.boxShadow);
     const p=getComputedStyle(document.body,'::before'),vw=pageWidth(),vh=innerHeight;
     if(p.display==='none'||p.content==='none'||p.backgroundImage==='none')
       return {rect:new DOMRect(0,0,vw,vh),look:{backgroundImage:'none',backgroundColor:base(null),boxShadow:'none'}};
     const left=parseFloat(p.left)||0,top=parseFloat(p.top)||0;
     return copy(p,new DOMRect(left,top,vw-left-(parseFloat(p.right)||0),vh-top-(parseFloat(p.bottom)||0)),base(null),'none');
   }
-  // CSS 的 blur()／saturate()／brightness() 換成模糊半徑與顏色矩陣（與瀏覽器 filter 的定義相同）。
+  // Turn CSS blur(), saturate() and brightness() into a blur radius and a color matrix, as browsers define those filters.
   function frostOf(text){
     const read=(name,fallback)=>{const m=new RegExp(name+'\\(\\s*([\\d.]+)(px|%)?\\s*\\)').exec(text||'');return m?(m[2]==='%'?+m[1]/100:+m[1]):fallback;};
     return {blur:read('blur',0),sat:read('saturate',1),bright:read('brightness',1)};
@@ -167,16 +179,16 @@
     'float box(vec2 c,vec2 h,float r){vec2 q=abs(c)-h+r;return length(max(q,0.))+min(max(q.x,q.y),0.)-r;}\n'+
     'vec3 back(vec2 p){return texture(t,map.xy+clamp(p/size,0.,1.)*map.zw).rgb;}\n'+
     'void main(){vec2 p=uv*size,h=size*.5,c=p-h;float d=box(c,h,radius),inside=-d;\n'+
-    // 效能：離邊超過折射帶（bezel ≥ 6px）的像素，折射位移、內陰影、亮線、fresnel、高光都是 0，透明度是 1：
-    // 直接輸出桌布＋底色，不算邊緣方向（4 次距離）、只讀 1 次紋理。結果與完整計算逐像素相同。
+    // Fast path: beyond the refraction band (bezel >= 6px) displacement, inner shadow, rim, fresnel and highlight are all 0 and alpha is 1.
+    // Output wallpaper plus tint with a single texture read. The result matches the full computation pixel for pixel.
     'if(inside>=bezel){o=vec4(clamp(mix(back(p),tint.rgb,tint.a),0.,1.),1);return;}\n'+
     'vec2 n=normalize(vec2(box(c+vec2(.5,0),h,radius)-box(c-vec2(.5,0),h,radius),box(c+vec2(0,.5),h,radius)-box(c-vec2(0,.5),h,radius))+1e-6);\n'+
-    // 邊緣折射：玻璃邊是 squircle 曲面，光線依 Snell 定律（折射率 1.5）往內偏；紅、藍各偏多一點、少一點（色散）。
+    // Edge refraction: the edge is a squircle surface that bends light inwards by Snell's law (index 1.5); red and blue bend slightly more and less (dispersion).
     'vec2 off=vec2(0);if(inside<bezel&&peak>0.){float x=max(inside,0.)/bezel,slope=(surf(x+.001)-surf(x-.001))/.002*thick/bezel;\n'+
     'float a=atan(slope),b=asin(sin(a)/1.5);off=-n*(surf(x)*thick+1.)*tan(a-b)/peak*shift;}\n'+
     'vec3 g=vec3(back(p+off*(1.+disp)).r,back(p+off).g,back(p+off*(1.-disp)).b);\n'+
     'g=mix(g,tint.rgb,tint.a);\n'+
-    // 靠邊內陰影、邊緣亮線（朝左上光源較亮，對側較弱）、fresnel、斜面最外 1.2px 的高光。
+    // Inner shadow near the edge, rim (brighter towards the light at the top left), fresnel, and a highlight on the outermost 1.2px of the bevel.
     'float band=1.-smoothstep(0.,bezel*.6,inside);g*=1.-shade*band*band;\n'+
     'vec2 L=vec2(-.7071,-.7071);float face=dot(n,L),rimW=.75;\n'+
     'float line=1.-smoothstep(0.,rimW*1.6,abs(d+rimW*1.8));\n'+
@@ -184,7 +196,7 @@
     'g+=vec3(pow(1.-smoothstep(0.,bezel,inside),3.)*max(face,0.)*.15*rim);\n'+
     'float along=max(inside,0.)/1.22;if(along<1.)g=mix(g,vec3(1),shine*pow(min(1.,abs(n.x+n.y)/1.4142),1.5)*(1.-pow(along,1.5)));\n'+
     'float alpha=clamp(.5-d*k,0.,1.);o=vec4(clamp(g,0.,1.)*alpha,alpha);}';
-  // flow 玻璃的邊緣光影（內陰影、亮線、高光）另外畫進元件自己的畫布：跟著元件一起捲動，邊框不會拖影；尺寸變了才重畫。
+  // Rim light of flow glass (inner shadow, edge line, highlight) lives in the element's own canvas so the border never trails; redrawn only when the size changes.
   const DECO='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;uniform vec2 size;uniform float k,radius,bezel,rim,shine,shade;\n'+
     'float box(vec2 c,vec2 h,float r){vec2 q=abs(c)-h+r;return length(max(q,0.))+min(max(q.x,q.y),0.)-r;}\n'+
     'void main(){vec2 p=uv*size,h=size*.5,c=p-h;float d=box(c,h,radius),inside=-d;\n'+
@@ -213,9 +225,9 @@
       S.canvas=canvas;S.gl=gl;listen();return true;
     }catch{S.state='failed';return false;}
   }
-  // 改走各頁面原本的做法：拿掉所有畫布與標記，通知頁面重畫。
+  // Fall back to the page's own styles: remove all canvases and marks, then tell the page to repaint.
   function fail(){
-    S.state='failed';S.gl=null;cancelAnimationFrame(S.frame);S.frame=0;S.canvas?.remove();S.sizes?.disconnect();
+    S.state='failed';S.gl=null;cancelAnimationFrame(S.frame);S.frame=0;S.canvas?.remove();S.probe?.remove();S.sizes?.disconnect();
     for(const [host,rec] of S.hosts){rec.wrap.remove();host.removeAttribute('data-lg');delete host.lgLensAt;}
     S.hosts.clear();for(const fn of S.fails)try{fn();}catch{}
   }
@@ -227,8 +239,8 @@
     if(mips)gl.generateMipmap(gl.TEXTURE_2D);
     return t;
   }
-  // 桌布變了：重畫紋理（含 mipmap），各種磨砂版本作廢、用到時再做。做好前沿用舊的。
-  // 紋理依螢幕密度取樣（最多 2 倍、長邊 3072），清透的玻璃折射出來的桌布才不會比背景本身模糊。
+  // The wallpaper changed: redraw the texture with mipmaps and drop the frosted versions, which are rebuilt on use. The old texture stays until then.
+  // It is sampled at screen density (up to 2x, longest side 3072) so clear glass is not blurrier than the background itself.
   async function build(source){
     const ticket=++S.ticket,scale=Math.min(Math.min(2,Math.max(1,window.devicePixelRatio||1)),3072/Math.max(source.rect.width,source.rect.height,1));
     const raster=await paperRaster(source,scale);
@@ -238,12 +250,12 @@
       const gl=S.gl;
       if(S.src)gl.deleteTexture(S.src);for(const f of S.frosts.values())gl.deleteTexture(f);S.frosts.clear();
       S.src=texture(gl,raster.width,raster.height,raster,true);S.raster={w:source.rect.width,h:source.rect.height};
-      // 換貼圖一律讓 overlay 玻璃的快取失效：否則圖片桌布晚到時，先用舊貼圖畫好的固定玻璃會一直停在舊畫面。
+      // A new texture always invalidates cached overlay glass. Otherwise fixed glass drawn before an image wallpaper arrived would keep the old picture.
       S.gen=(S.gen||0)+1;
     }catch{return fail();}
     S.state='ready';kick();
   }
-  // 一種磨砂（模糊半徑＋飽和度＋亮度）一張紋理：解析度依模糊半徑降低，橫、直各模糊一次，第二次套顏色矩陣。
+  // One texture per frost (blur radius, saturation, brightness): lower resolution for larger blurs, one horizontal and one vertical pass, the second applies the color matrix.
   function frostTexture(f){
     const key=f.blur.toFixed(1)+'|'+f.sat.toFixed(2)+'|'+f.bright.toFixed(2);
     if(S.frosts.has(key))return S.frosts.get(key);
@@ -259,7 +271,7 @@
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.deleteFramebuffer(fb);gl.deleteTexture(mid);
     S.frosts.set(key,out);return out;
   }
-  // 圓角半徑每種邊寬的曲面最大偏折，用來把偏移量正規化。
+  // Largest deflection of the rounded surface for each bezel width, used to normalize the offset.
   function peakOf(bezel,thick){
     const key=bezel.toFixed(2);if(S.peaks.has(key))return S.peaks.get(key);
     const surface=x=>Math.pow(1-Math.pow(1-Math.min(1,Math.max(0,x)),4),.25);let peak=0;
@@ -267,40 +279,41 @@
       peak=Math.max(peak,(surface(x)*thick+1)*Math.tan(enter-leave));}
     S.peaks.set(key,peak);return peak;
   }
-  // 外層玻璃（區塊裡的按鈕、面板裡的控制項）：底色與模糊一起疊進來，看起來才像疊在外層玻璃上。
+  // Outer glass (a button inside a panel): add its tint and blur so the inner glass looks stacked on it.
   function outer(rec){
     for(let node=rec.host.parentNode;node;node=node.parentNode||(node instanceof ShadowRoot?node.host:null)){
       const found=S.hosts.get(node);if(found&&found!==rec)return found;
     }
     return null;
   }
-  // 版面、樣式資訊：每次 paint 讀一次（每幀只讀位置與底色）。
+  // Layout and style data, read once per paint; each frame reads only position and background color.
   function refresh(rec){
     const host=rec.host,s=getComputedStyle(host),p=rec.pseudo?getComputedStyle(host,rec.pseudo):null;
     const num=(name,fallback)=>{const v=parseFloat(s.getPropertyValue(name));return Number.isFinite(v)?v:fallback;};
     const bl=parseFloat(s.borderLeftWidth)||0,bt=parseFloat(s.borderTopWidth)||0;
-    // 畫布外框用 inset 貼齊元件的內框（偽元素玻璃用它自己的 inset），尺寸跟著元件變，不會在縮放視窗時撐寬頁面。
+    // The canvas frame follows the element's padding box through inset (pseudo-element glass uses its own inset), so it resizes with it and never widens the page.
     const at=v=>parseFloat(v)||0;
     const box=p?{t:at(p.top),r:at(p.right),b:at(p.bottom),l:at(p.left),radius:at(p.borderTopLeftRadius)}
       :{t:0,r:0,b:0,l:0,radius:Math.max(0,at(s.borderTopLeftRadius)-bl)};
     rec.meta={box,bl,bt,rim:num('--lg-gl-rim',.6),shine:num('--lg-gl-shine',.5),disp:num('--lg-gl-disp',.18),shade:num('--lg-gl-shade',.12),bezel:num('--lg-gl-bezel',18),depth:num('--lg-gl-depth',1)};
-    // 跟著頁面捲動（flow）還是蓋在上面（overlay）：自己或外層是 fixed／sticky、或在對話框裡，就是 overlay。
-    // flow 順便記下會裁切它的捲動容器（overflow 不是 visible）。
-    let flow=true;const clips=[];
+    // Does it scroll with the page (flow) or cover it (overlay)? Overlay if it or an ancestor is fixed or sticky, or sits in a dialog.
+    // Flow glass also records the scroll containers that clip it (overflow other than visible).
+    // fixed is kept separately: its coordinates are corrected during a bounce (see drift); sticky really moves with the bounce and is not.
+    let flow=true,fixed=false;const clips=[];
     for(let n=host;n&&n!==document.body&&n!==document.documentElement;n=n.parentElement||(n.parentNode instanceof ShadowRoot?n.parentNode.host:null)){
       const c=n===host?s:getComputedStyle(n);
-      if(c.position==='fixed'||c.position==='sticky'||(n.localName==='dialog'&&n.open)){flow=false;break;}
+      if(c.position==='fixed'||c.position==='sticky'||(n.localName==='dialog'&&n.open)){flow=false;fixed=c.position==='fixed';break;}
       if(n!==host&&(c.overflowX!=='visible'||c.overflowY!=='visible'))clips.push(n);
     }
-    rec.flow=flow;rec.clips=flow?clips:[];
-    // static：元件原本沒有定位，CSS 會依這個標記把它改成 relative（畫布才以元件為基準）。已標上又讀到 relative 時是我們自己改的，要保留，
-    // 否則每次重畫會在 static／relative 之間來回切換，沒標記的那幾幀畫布會以外層（例如全螢幕的面板外框）為基準、被拉成整個畫面。
+    rec.flow=flow;rec.fixed=fixed;rec.clips=flow?clips:[];
+    // static: the element had no positioning, so CSS turns it relative by this mark and the canvas is placed against it. Once marked, a relative value is
+    // our own change and must be kept, or every repaint would flip between the two and stretch the canvas over an outer element for some frames.
     const statik=s.position==='static'||(s.position==='relative'&&rec.marks.split(' ').includes('static'));
     rec.marks=[rec.pseudo?'pseudo':'',flow?'flow':'',statik?'static':''].filter(Boolean).join(' ');
     if(host.hasAttribute('data-lg')&&host.getAttribute('data-lg')!==rec.marks)host.setAttribute('data-lg',rec.marks);
-    // 元件自己就是捲動容器（例如可捲動的面板）：畫布容器若在內容裡會跟著內容捲走（下半部沒有玻璃、透出後面的頁面）。
-    // 改放成第一個子元素、position:sticky、0×0，黏在捲動視窗的內框左上角（top／left＝內距，捲動前後同一位置，由合成器維持），
-    // 畫布再往回移內距、大小等於內框。其他元件照舊：最後一個子元素、inset 貼齊內框。
+    // The element is itself a scroll container (e.g. a scrollable panel): a canvas inside the content would scroll away. Put it first instead, sticky and
+    // 0x0, stuck to the top left of the scrollport's padding box (top/left = padding), and offset the canvas back by the padding.
+    // Other elements keep it as the last child with inset matching the padding box.
     const scroller=!p&&(/auto|scroll/.test(s.overflowY)||/auto|scroll/.test(s.overflowX));
     const st=rec.wrap.style,cs=rec.canvas.style;
     if(scroller){
@@ -308,7 +321,7 @@
       const pt=at(s.paddingTop),pl=at(s.paddingLeft);
       rec.wrap.classList.add('lg-sticky');st.inset='';st.top=pt+'px';st.left=pl+'px';st.borderRadius='';
       Object.assign(cs,{width:host.clientWidth+'px',height:host.clientHeight+'px',borderRadius:box.radius+'px'});
-      // sticky 的 top／left 從哪裡算（捲動視窗外框或扣掉內距）各瀏覽器不同，但兩種算法下位置都固定：量一次實際落點，把畫布移回內框左上角。
+      // Browsers differ in where sticky top/left count from, but the position is constant either way: measure once and move the canvas back to the corner.
       const off=rec.stickyOff||(rec.stickyOff=[-pl,-pt]);cs.left=off[0]+'px';cs.top=off[1]+'px';
       const hr=host.getBoundingClientRect(),kr=rec.canvas.getBoundingClientRect(),sx=hr.width/(host.offsetWidth||hr.width||1),sy=hr.height/(host.offsetHeight||hr.height||1);
       const ex=(kr.left-hr.left)/sx-host.clientLeft,ey=(kr.top-hr.top)/sy-host.clientTop;
@@ -319,7 +332,7 @@
       st.inset=box.t+'px '+box.r+'px '+box.b+'px '+box.l+'px';st.borderRadius=box.radius+'px';
     }
   }
-  // 底色（每幀讀，跟得上 hover 與按下時的過渡）：由外層往內疊成一層。偽元素玻璃的底色在畫布上面，不另外算。
+  // Background color, read every frame to follow hover and press transitions: layers combined from the outside in. For pseudo-element glass it lies above the canvas and is not added.
   function tintOf(rec){
     const chain=[];for(let r=rec;r;r=r.parent)chain.unshift(r);
     let color=[0,0,0],alpha=0;
@@ -334,7 +347,7 @@
     let blur2=0;for(let r=rec;r;r=r.parent)blur2+=r.frost.blur*r.frost.blur;
     return {blur:Math.round(Math.sqrt(blur2)*2)/2,sat:rec.frost.sat,bright:rec.frost.bright};
   }
-  // 共用畫布對齊畫面：緩衝區＝畫面 CSS 尺寸×dpr，掛在 body 最後（同為 z-index:-1 時畫在桌布上面）。
+  // Fit the shared canvas to the screen: buffer = CSS size x dpr, appended last in body (above the wallpaper at the same z-index:-1).
   function stage(){
     const c=S.canvas,dpr=Math.min(2,devicePixelRatio||1),vw=pageWidth(),full=Math.max(innerHeight,document.documentElement.clientHeight);
     const vh=S.band?Math.min(full,S.band.h):full;
@@ -343,11 +356,11 @@
     if(c.parentNode!==document.body)document.body.append(c);
     return {W,H,dpr,vw,vh};
   }
-  // 共用畫布放在頁面裡（absolute）、每幀擺到目前的捲動位置：頁面捲動由合成器同步搬動畫布和元件，玻璃不會落後拖影。
-  // 畫布底不超過內容底（不算 fixed 的元素），頁面不會因此變長；包含塊的原點不假設，量到偏差就修正。回傳畫布左上角的畫面座標。
+  // The shared canvas is absolute in the page and moved to the scroll position every frame, so the compositor scrolls it with the elements.
+  // Its bottom never passes the end of the content, so the page does not grow. The containing block's origin is measured, not assumed. Returns its top left on screen.
   function place(H,dpr){
-    // iPhone 回彈時 scrollX/scrollY 會是負數（頂端下拉）或超過最大值（底部上推），元件的 getBoundingClientRect 也跟著位移。
-    // 畫布本身只擺在 0 以下、內容底以上；但位移（S.off）與原點校正一定要用真實捲動量，否則玻璃與桌布錯開回彈的距離、原點也被誤校正。
+    // During an iPhone bounce scrollX/scrollY go negative or past the maximum, and getBoundingClientRect moves too. The canvas stays within the content,
+    // but the offset (S.off) and origin correction must use the real scroll position, or glass and wallpaper drift apart by the bounce.
     const c=S.canvas,rx=scrollX,ry=scrollY,sx=Math.max(0,rx),sy=Math.max(0,ry),de=document.documentElement;
     let bottom=de.clientHeight;
     for(const n of document.body.children){
@@ -356,8 +369,8 @@
       bottom=Math.max(bottom,r.bottom+ry);
     }
     const tx=sx,ty=Math.max(0,Math.min(S.band?S.band.top:sy,bottom-H/dpr)),o=S.origin||(S.origin=[0,0]);
-    // absolute 元素會算進頁面的捲動範圍：視窗剛變窄、還沒重畫前先由 max-width 夾在視窗內，不會出現橫向捲動。
-    // 高度不能夾：iPhone 收起網址列後 innerHeight 比版面視窗高，夾住會把畫布垂直壓扁、玻璃越往下越偏（垂直方向由上面的「不超過內容底」保護）。
+    // Absolute elements count towards the scroll range: max-width keeps a just narrowed window from scrolling sideways before the next draw.
+    // Height must not be clamped: with the iPhone address bar hidden, innerHeight exceeds the layout viewport and clamping would squash the canvas.
     if(c.style.position!=='absolute')Object.assign(c.style,{position:'absolute',maxWidth:'100%',maxHeight:'none'});
     const set=()=>{const v='translate('+(tx-o[0])+'px,'+(ty-o[1])+'px)';if(c.style.transform!==v)c.style.transform=v;};
     set();
@@ -365,7 +378,7 @@
     if(Math.abs(ex)>.5||Math.abs(ey)>.5){o[0]+=ex;o[1]+=ey;set();}
     return S.off=[tx-rx,ty-ry];
   }
-  // 一塊玻璃的 shader 參數（尺寸用 CSS 像素，k＝每 CSS 像素幾個裝置像素）。
+  // Shader parameters for one pane, in CSS pixels; k is device pixels per CSS pixel.
   function lensUniforms(rec,w,hgt,r,k,left,top,sx,sy,tint,plain){
     const gl=S.gl,{lens}=S.progs,m=rec.meta,paper=S.paper;
     const radius=Math.min(r,w/2,hgt/2),bezel=Math.max(6,Math.min(m.bezel,Math.min(w,hgt)*.3)),thick=bezel*.9;
@@ -375,19 +388,20 @@
     gl.uniform1f(lens.u.rim,plain?0:m.rim);gl.uniform1f(lens.u.shine,plain?0:m.shine);gl.uniform1f(lens.u.disp,m.disp);gl.uniform1f(lens.u.shade,plain?0:m.shade);
     gl.uniform4f(lens.u.map,(left-paper.left)/paper.width,(top-paper.top)/paper.height,w*sx/paper.width,hgt*sy/paper.height);
   }
-  // 畫一幀：只畫畫面上（上下多留 120px）的玻璃；取樣範圍用元件「看得到的」位置（含按下時的縮放），所以背景永遠對齊桌布。
-  // 先畫 overlay（在共用畫布左下角畫好、複製進元件自己的畫布），最後清掉整張畫布、畫 flow（外層先畫，內層疊在上面）。
-  // 第一次畫好才標上 data-lg（CSS 才關掉元件原本的 backdrop-filter），所以畫好前一直是原本的樣子。
+  // Draw one frame: only glass on screen plus 120px above and below. Sampling uses the visible position, press scaling included, so it always matches the wallpaper.
+  // Overlay first (drawn at the bottom left of the shared canvas and copied out), then clear and draw flow glass, outer before inner.
+  // data-lg is set only after the first draw, and only then does CSS turn off backdrop-filter, so the element looks unchanged until ready.
   const LAG=2;
   function draw(){
     const gl=S.gl,paper=S.paper;if(!gl||S.state!=='ready'||!paper||!S.src)return;
-    const {W,H,dpr,vw,vh}=stage(),margin=120,flows=[],vt=S.band?S.band.top:0;
+    const {W,H,dpr,vw,vh}=stage(),margin=120,flows=[],vt=S.band?S.band.top:0,[ux,uy]=drift();
     S.drawn=where();
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.clearColor(0,0,0,0);
     for(const [host,rec] of S.hosts){
       if(!host.isConnected){S.hosts.delete(host);continue;}
       const m=rec.meta;if(!m||rec.wrap.parentNode!==host)continue;
-      const r=host.getBoundingClientRect(),i=m.box,b={x:i.l,y:i.t,w:host.clientWidth-i.l-i.r,h:host.clientHeight-i.t-i.b,r:i.radius};
+      let r=host.getBoundingClientRect();if(rec.fixed&&(ux||uy))r=new DOMRect(r.left-ux,r.top-uy,r.width,r.height);
+      const i=m.box,b={x:i.l,y:i.t,w:host.clientWidth-i.l-i.r,h:host.clientHeight-i.t-i.b,r:i.radius};
       if(!r.width||b.w<2||b.h<2||r.bottom<vt-margin||r.top>vt+vh+margin||r.right<-margin||r.left>vw+margin)continue;
       const sx=r.width/(host.offsetWidth||r.width),sy=r.height/(host.offsetHeight||r.height);
       const left=r.left+(m.bl+b.x)*sx,top=r.top+(m.bt+b.y)*sy;
@@ -406,9 +420,9 @@
         }
         rec.overlayKey=null;flows.push({rec,host,b,sx,sy,left,top,tex});continue;
       }
-      // 效能（參考 bilalgursen/liquid-glass：結果會和畫布上一模一樣的那一幀不畫）：overlay 玻璃（固定的側欄、黏住的標題列與其中的按鈕）
-      // 畫的是固定在畫面上的桌布，頁面捲動時位置、尺寸、底色、磨砂、桌布都沒變，畫出來和上一幀相同。
-      // 每幀重畫並從 WebGL 複製進自己的畫布是整個引擎最貴的一步：這些輸入全部相同就跳過；滑過、按下（底色、縮放）或換桌布時照常重畫。
+      // Skip frames that would come out identical (idea from bilalgursen/liquid-glass). Overlay glass shows a wallpaper fixed to the screen, so while the page
+      // scrolls its position, size, tint, frost and wallpaper stay the same. Copying from WebGL is the most expensive step of the engine; skip it when all
+      // inputs match, and draw as usual on hover, press or a new wallpaper.
       const c=rec.canvas,tint=tintOf(rec);
       const key=[cw,ch,k,left,top,sx,sy,b.w,b.h,b.r,tint.join(','),frost.blur,frost.sat,frost.bright,S.key,S.gen,paper.left,paper.top,paper.width,paper.height,
         m.rim,m.shine,m.disp,m.shade,m.bezel,m.depth].join('|');
@@ -418,8 +432,8 @@
       gl.bindTexture(gl.TEXTURE_2D,tex);lensUniforms(rec,b.w,b.h,b.r,k,left,top,sx,sy,tint);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
       const g=rec.ctx||(rec.ctx=c.getContext('2d'));
       g.clearRect(0,0,cw,ch);g.drawImage(S.canvas,0,H-ch,cw,ch,0,0,cw,ch);
-      c.lensAt=[left-paper.left,top-paper.top];  // 給測試讀：這一幀對到桌布的哪裡
-      rec.decoKey=null;rec.overlayKey=key;c.lgDraws=(c.lgDraws||0)+1;  // lgDraws 給測試讀：重畫了幾次
+      c.lensAt=[left-paper.left,top-paper.top];  // for tests: where this frame samples the wallpaper
+      rec.decoKey=null;rec.overlayKey=key;c.lgDraws=(c.lgDraws||0)+1;  // for tests: lgDraws counts redraws
       if(!host.hasAttribute('data-lg'))host.setAttribute('data-lg',rec.marks);
     }
     const [ox,oy]=place(H,dpr),SW=W/dpr,SH=H/dpr;
@@ -428,14 +442,14 @@
     flows.sort((a,b)=>a.rec.depth-b.rec.depth);
     for(const f of flows){
       const {rec,host,b}=f,now=performance.now(),p=rec.prev,live=p&&now-p[2]<90;
-      // 頁面捲動時畫布跟著頁面走；元件在捲動容器裡（例如橫向捲動的列）移動時，畫布仍會晚一兩幀：
-      // 只畫這一幀和預估下一幀位置的交集（移動量的兩倍），玻璃就不會超出元件；停下後恢復完整外形。位置以頁面座標比較。
+      // The canvas follows the page, but an element moving inside a scroll container is still a frame or two ahead of it. Draw only the overlap of this
+      // position and the predicted next one (twice the movement) so glass never spills out; the full shape returns once it stops. Compared in page coordinates.
       const gx=f.left+scrollX,gy=f.top+scrollY,dx=live?gx-p[0]:0,dy=live?gy-p[1]:0;rec.prev=[gx,gy,now];
       const ax=Math.min(Math.abs(dx)*LAG,b.w*f.sx/3),ay=Math.min(Math.abs(dy)*LAG,b.h*f.sy/3);
       f.left+=dx>0?ax:0;f.top+=dy>0?ay:0;
       const w=b.w*f.sx-ax,hgt=b.h*f.sy-ay;
       if(ax||ay)S.until=Math.max(S.until,now+120);
-      const L=f.left-ox,T=f.top-oy;   // 畫布座標
+      const L=f.left-ox,T=f.top-oy;   // canvas coordinates
       let x0=Math.max(0,L),y0=Math.max(0,T),x1=Math.min(SW,L+w),y1=Math.min(SH,T+hgt);
       for(const clip of rec.clips){const c=clip.getBoundingClientRect();x0=Math.max(x0,c.left-ox);y0=Math.max(y0,c.top-oy);x1=Math.min(x1,c.right-ox);y1=Math.min(y1,c.bottom-oy);}
       if(x1-x0<.5||y1-y0<.5)continue;
@@ -444,21 +458,21 @@
       gl.scissor(sx0,H-Math.ceil(y1*dpr),Math.ceil(x1*dpr)-sx0,Math.ceil(y1*dpr)-sy0);gl.viewport(X,H-Y-VH,VW,VH);
       gl.bindTexture(gl.TEXTURE_2D,f.tex);lensUniforms(rec,VW/dpr,VH/dpr,b.r*Math.min(f.sx,f.sy),dpr,X/dpr+ox,Y/dpr+oy,1,1,[0,0,0,0],true);
       gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
-      host.lgLensAt=[X/dpr+ox-paper.left,Y/dpr+oy-paper.top];  // 給測試讀
+      host.lgLensAt=[X/dpr+ox-paper.left,Y/dpr+oy-paper.top];  // for tests
       if(!host.hasAttribute('data-lg'))host.setAttribute('data-lg',rec.marks);
     }
     gl.disable(gl.SCISSOR_TEST);gl.disable(gl.BLEND);
   }
-  // 給測試讀：畫一幀後讀共用畫布上某一點（CSS 座標）的顏色。
+  // For tests: draw a frame, then read the shared canvas color at a point in CSS coordinates.
   function probe(x,y){
     if(!S.gl||S.state!=='ready')return null;draw();
     const dpr=Math.min(2,devicePixelRatio||1),px=new Uint8Array(4);
     const [ox,oy]=S.off||[0,0];x-=ox;y-=oy;
     S.gl.readPixels(Math.round(x*dpr),S.canvas.height-1-Math.round(y*dpr),1,1,S.gl.RGBA,S.gl.UNSIGNED_BYTE,px);return [...px];
   }
-  // 停下後沒回正就重畫：甩動時最後一個捲動事件之後，頁面可能還在動（iPhone 慣性、網址列伸縮、回彈），
-  // 最後畫的那一格停在途中的位置，玻璃裡的桌布就一直錯開，要等下一次操作才對齊。
-  // 每次畫的時候記下捲動與視窗狀態；最後一次捲動後 80／150／400／1000ms 與 scrollend 各比一次，不同就補畫。
+  // Repaint if the page settles late. After the last scroll event it may still move (iPhone momentum, address bar, bounce), leaving the glass misaligned
+  // until the next interaction. Each draw records the scroll and viewport state; it is compared 80, 150, 400 and 1000ms after the last scroll and on
+  // scrollend, and redrawn if different.
   function where(){
     const v=window.visualViewport;
     return [scrollX,scrollY,innerWidth,innerHeight,document.documentElement.clientHeight,v?v.offsetLeft:0,v?v.offsetTop:0,v?v.scale:1,v?v.height:0].map(n=>Math.round(n*4)/4).join(',');
@@ -477,8 +491,8 @@
     if(S.frame||S.state!=='ready'||flat())return;
     S.frame=requestAnimationFrame(function tick(){S.frame=0;if(S.state!=='ready')return;draw();if(performance.now()<S.until)S.frame=requestAnimationFrame(tick);});
   }
-  // 登記一個玻璃元件（重複呼叫沒關係；畫在哪裡由 paint 判斷）。pseudo：玻璃畫在元件的 ::before。
-  // 底色是圖片或漸層的元件不掛（保留原樣）。磨砂取自元件此刻的 backdrop-filter。
+  // Register an element (repeat calls are fine; paint decides where it is drawn). pseudo: draw the glass in its ::before.
+  // Elements whose background is an image or gradient are left alone. Frost comes from the current backdrop-filter.
   function attach(host,opt={},owner=null){
     if(!ok())return false;
     let rec=S.hosts.get(host);
@@ -493,9 +507,9 @@
       if(Number.isFinite(scale)&&scale>=0)frost.blur*=scale;
       rec={host,pseudo,wrap,canvas,ctx:null,frost,meta:null,parent:null,depth:0,flow:false,clips:[],marks,owner,overlayKey:null,decoKey:null};
       S.hosts.set(host,rec);
-      // 2D 畫布在記憶體吃緊時可能被瀏覽器清掉（還原後是空白）：輸入沒變也要重畫，不能沿用快取。
+      // Browsers may drop 2D canvases under memory pressure and restore them blank: redraw even if the inputs are unchanged.
       canvas.addEventListener('contextrestored',()=>{rec.overlayKey=null;rec.decoKey=null;kick(150);});
-      // 元件尺寸變了（例如面板先打開、資料載入後才長高）就重畫，否則畫布會停在舊尺寸、被 CSS 拉長。
+      // Repaint when an element changes size (e.g. a panel that grows after loading), or CSS would stretch the old canvas.
       if(!S.sizes&&window.ResizeObserver)S.sizes=new ResizeObserver(()=>{if(!S.sizing)S.sizing=requestAnimationFrame(()=>{S.sizing=0;paint();});});
       S.sizes?.observe(host);
     }
@@ -505,10 +519,10 @@
     const rec=S.hosts.get(host);if(!rec)return;
     rec.wrap.remove();host.removeAttribute('data-lg');delete host.lgLensAt;S.hosts.delete(host);S.sizes?.unobserve(host);
   }
-  // 每個呼叫端（owner）只管自己那份清單：清單裡的掛上，之前掛過、這次不在清單裡的拿掉（例如切到別的分頁），然後畫一次。
-  // items：元件，或 [元件, {pseudo}]。
-  // 減少動態效果（html[data-reduce-motion] 屬性或系統設定）：不算折射，只留 CSS 原本的磨砂（backdrop-filter）。
-  // 卸下所有玻璃、藏起共用畫布，但不是失效（不呼叫 onFail）；關掉時依各呼叫端最後交來的清單重新掛上。
+  // Each owner manages only its own list: attach what is listed, detach what it no longer lists (e.g. after switching tabs), then paint once.
+  // items: elements, or [element, {pseudo}].
+  // Reduced motion (html[data-reduce-motion] or the system setting): no refraction, only the CSS backdrop-filter. Glass is detached and the shared canvas
+  // hidden, but this is not a failure (onFail is not called); turning it off attaches each owner's latest list again.
   const flatQuery=window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const flat=()=>document.documentElement.hasAttribute('data-reduce-motion')||!!flatQuery?.matches;
   const lists=new Map();let flatNow=null;
@@ -532,21 +546,24 @@
     for(const [host,rec] of S.hosts)if(rec.owner===owner&&!keep.has(host))detach(host);
     paint();return true;
   }
-  // 版面變了（掛上新元件、換桌布、改尺寸）：重讀樣式與桌布，立刻畫一次（在呼叫端的 rAF 裡呼叫，新元件同一幀就有玻璃）。
+  // The layout changed (new element, wallpaper or size): read styles and wallpaper again and draw at once. Call it in a rAF so new elements get glass in the same frame.
   function paint(){
     if(!ok()||flat())return;
     const source=wall();S.paper=source.rect;
     const key=JSON.stringify([source.look,Math.round(source.rect.width),Math.round(source.rect.height)]);
-    // 桌布還沒有尺寸（例如桌布元素還沒排版）：先不做紋理，等有尺寸再做；當成失效會讓整頁永久關掉玻璃。
+    // Also repaint when the wallpaper element itself resizes (a full-screen iPhone app fills its height late, without a resize event), or the bottom stays empty.
+    const paperNode=document.querySelector('.wallpaper,.console-wallpaper');
+    if(S.sizes&&paperNode!==S.paperNode){if(S.paperNode)S.sizes.unobserve(S.paperNode);if(paperNode)S.sizes.observe(paperNode);S.paperNode=paperNode;}
+    // The wallpaper has no size yet: build the texture later. Treating this as a failure would disable glass for good.
     if(key!==S.key&&source.rect.width>=1&&source.rect.height>=1){S.key=key;build(source);}
     for(const [host,rec] of S.hosts){if(!host.isConnected){S.hosts.delete(host);S.sizes?.unobserve(host);continue;}refresh(rec);}
     for(const rec of S.hosts.values())rec.parent=outer(rec);
     for(const rec of S.hosts.values()){let d=0;for(let r=rec.parent;r;r=r.parent)d++;rec.depth=d;}
     draw();
   }
-  // 帶狀繪製（給被撐成內容全高、自己不捲動的 iframe 用）：iframe 的視窗就是整頁，每次捲動都 paint() 會重讀全部樣式、整頁重畫。
-  // 改由外層頁面傳入 iframe 目前在畫面上的那一段（iframe 座標的頂端與高度）：共用畫布只涵蓋這一段、段外的玻璃不畫；
-  // 位置更新只重新量桌布並重畫，不重讀樣式。top／height 不是有效數字時取消帶狀繪製。
+  // Band drawing, for an iframe stretched to its full content height that does not scroll itself: its viewport is the whole page, so paint() on every
+  // scroll would read all styles and redraw everything. The outer page passes the visible part instead (top and height in iframe coordinates); the shared
+  // canvas covers only that part. This remeasures the wallpaper and redraws without reading styles. Pass anything but valid numbers to cancel.
   function view(top,height,redraw=true){
     S.band=Number.isFinite(top)&&Number.isFinite(height)&&height>0?{top:Math.max(0,top),h:height}:null;
     if(!S.gl||flat())return;
@@ -562,8 +579,8 @@
     const vv=window.visualViewport;
     if(vv)for(const type of ['resize','scroll'])vv.addEventListener(type,()=>{kick(150);settle();},{passive:true});
     addEventListener('resize',()=>{cancelAnimationFrame(S.resizing);S.resizing=requestAnimationFrame(paint);});
-    // 開關、滑桿、分段（控制項引擎自己畫）上的按壓與過渡不改變任何面板玻璃的形狀：不必整片重畫，否則手機上動畫會掉幀。
-    // 焦點移向控制項的 focusout 也算。
+    // Presses and transitions on switches, sliders and segments (drawn by the controls engine) never change a pane's shape: skip the full redraw, which
+    // would drop frames on phones. This includes focusout when focus moves to a control.
     const mine=n=>n instanceof Element&&!!n.closest('[data-lgc],.lgc-wrap');
     const own=event=>mine(event.target)||event.type==='focusout'&&mine(event.relatedTarget);
     for(const type of ['pointerdown','pointerup','pointercancel'])addEventListener(type,event=>{if(!own(event))kick(450);},opts);
@@ -574,11 +591,11 @@
 })();
 /* liquid-glass-gl:end */
 /* liquid-glass-controls:begin */
-// 元件級液態玻璃（開關、滑桿、分段控制）：移植 liquidglass.onemorethink.dev（bilalgursen/liquid-glass，MIT）的控制項做法。
-// 每個控制項旁放一張 <canvas>：下層（bg）用 Canvas2D 畫出軌道、填色與文字，上層（fg）畫壓在玻璃上的文字；
-// 一個共用的 WebGL2 繪圖環境用同一支透鏡著色器畫出折射後的結果，再複製到各控制項的 canvas。
-// 原生元件照常負責點擊、鍵盤與狀態，canvas 不吃指標事件；只在動畫中重畫，靜止時不耗電。
-// 沒有 WebGL2 或著色器失敗就整個退回原生樣式（移除 data-lgc）。
+// Glass controls (switches, sliders, segments), ported from liquidglass.onemorethink.dev (bilalgursen/liquid-glass, MIT).
+// Each control gets a <canvas>: the lower layer (bg) holds track, fill and text in Canvas2D, the upper one (fg) the text on the glass. One shared WebGL2
+// context renders the refraction with a single lens shader and copies it to each control.
+// The native element still handles clicks, keyboard and state; the canvas ignores pointers. It redraws only while animating.
+// Without WebGL2, or if the shader fails, everything returns to native styles (data-lgc is removed).
 (()=>{
   if(window.LiquidGlassControls)return;
   const SWITCH='.control-switch,.toggle-switch,.nas-child-switch,.runtime-switch,input.ios-switch';
@@ -586,7 +603,7 @@
   const SEGMENTS='.segments';
   const ALL=SWITCH+','+RANGE+','+SEGMENTS;
   const saturate=v=>Math.max(0,Math.min(1,v)),lerp=(a,b,t)=>a+(b-a)*t;
-  // 參考實作的彈簧（physics.ts stepSpring）。
+  // Spring of the reference implementation (physics.ts, stepSpring).
   function spring(s,target,omega,zeta,dt){
     const d=s.x-target;
     if(zeta>.9995){const b=s.v+omega*d,e=Math.exp(-omega*dt);s.x=target+(d+b*dt)*e;s.v=(s.v-omega*b*dt)*e;}
@@ -600,7 +617,7 @@
   const OPTICS={refraction:37,restRefraction:6,bevelWidth:62,cornerRadius:126,magnification:0,dispersion:.12,blurCenter:.35,blurEdge:2.2,
     frostBlur:4,rimIntensity:.55,topReflection:.3,innerShading:.1,causticStrength:.08,shadowOpacity:.12,shadowSoftness:34,shadowOffset:22};
   const scaled=(o,k)=>({...o,refraction:o.refraction*k,restRefraction:o.restRefraction*k,bevelWidth:o.bevelWidth*k,shadowSoftness:o.shadowSoftness*k,shadowOffset:o.shadowOffset*k});
-  // 靜止的小膠囊（霧白）↔ 按住時放大的清透透鏡（physics.ts pressedLens）。
+  // Resting frosted pill to enlarged clear lens while pressed (physics.ts, pressedLens).
   function pressedLens(press,rest,lens,frostAtRest,o){
     const p=Math.max(-.12,Math.min(1.15,press)),pc=saturate(press),hx=lerp(rest.w/2,lens.w/2,p),hy=lerp(rest.h/2,lens.h/2,p);
     const frost=frostAtRest*(1-pc),clear=1-frost;
@@ -612,8 +629,8 @@
   }
   const VERT=`#version 300 es
 in vec2 aPos;out vec2 vUv;void main(){vUv=aPos*.5+.5;gl_Position=vec4(aPos,0.,1.);}`;
-  // 透鏡著色器：參考實作 runtime.ts 的 FRAGMENT（同樣的高度場、折射、色散、霧面、內陰影、邊光、焦散與陰影）。
-  // 差別：沒畫到的地方保持透明（頁面本身是玻璃，不能填成一塊不透明的底色），輸出為預乘 alpha。
+  // Lens shader: FRAGMENT from the reference runtime.ts, with the same height field, refraction, dispersion, frost, inner shadow, rim, caustics and shadow.
+  // Differences: undrawn areas stay transparent, because the page itself is glass, and the output is premultiplied alpha.
   const FRAG=`#version 300 es
 precision highp float;
 uniform vec2 uSize;uniform float uUnit;uniform vec2 uCenter;uniform vec2 uStretch;uniform vec2 uHalf;uniform float uRadius;uniform float uBevel;
@@ -645,9 +662,9 @@ void main(){
   vec4 tB=back((origin+mag+refr*(1.-disp))*uUnit,lod);
   vec3 glass=vec3(tR.r,tG.g,tB.b);
   float alpha=tG.a;
-  // 紋理是預乘 alpha（UNPACK_PREMULTIPLY_ALPHA）：整段都在預乘空間算（磨砂是不透明色、邊緣高光是加光，混合都正確），輸出不再乘 alpha。
-  // 不可「先除 alpha 還原原色」：模糊取樣的軌道邊緣 alpha 很小，除完變成全飽和的顏色，再被磨砂與高光把 alpha 拉高，透鏡外圍會發出一圈色光；
-  // 輸出也不能再乘一次 alpha，否則半透明的分段軌道會被壓暗兩次。
+  // Textures are premultiplied (UNPACK_PREMULTIPLY_ALPHA), so everything is computed premultiplied and the output is not multiplied again.
+  // Do not divide by alpha first: at the blurred track edge alpha is tiny, the color saturates and the lens glows. Multiplying the output again would
+  // darken a translucent track twice.
   float nx=local.x/uHalf.x;
   glass*=pow(clamp(vec3(1.)-vec3(1.,1.,.72)*vec3(smoothstep(.75,-.05,local.y/uHalf.y)*(nx*-.12+1.)*uTopRefl*.6+.02),vec3(0.),vec3(1.)),vec3(.45454545454545453));
   glass=mix(glass,mix(uFrostCenter,uFrostEdge,pow(depth,1.6)),uFrost);
@@ -678,7 +695,7 @@ void main(){
 }`;
   const UNIFORMS=['uSize','uUnit','uCenter','uStretch','uHalf','uRadius','uBevel','uRefract','uShift','uMag','uDisp','uBlurC','uBlurE','uBlurShift',
     'uTopRefl','uFrostCenter','uFrostEdge','uFrost','uInner','uDevicePx','uRim','uCaustic','uFgHide','uShSoft','uShOff','uShOp','uBack','uFront'];
-  // 頁面重畫時可能換成新元素：同一個控制項（以 aria-label 等辨識）2 秒內重新出現就接續原本的動畫狀態。
+  // A page may replace elements when it repaints: the same control (matched by aria-label and so on) reappearing within 2 seconds keeps its animation state.
   const memory=new Map();
   const keyOf=el=>el.getAttribute('aria-label')||el.dataset.sizePick!=null&&'size'||el.className;
   function remember(v){memory.set(keyOf(v.host),{pos:{...v.pos},press:{...v.press},ix:{...v.ix},iw:{...v.iw},pressed:false,at:performance.now()});}
@@ -711,19 +728,19 @@ void main(){
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
         S.tex[i]=t;
       }
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);   // 畫布圖層上傳時翻成 GL 的下左原點
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);   // flip canvas layers to GL's bottom-left origin on upload
       canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();fail();});
       Object.assign(S,{gl,canvas,prog});return true;
     }catch(_){fail();return false;}
   }
-  // 系統「減少動態」設定只查一次、變了才更新（以前每個控制項每格都 matchMedia 一次，手機上佔掉不少時間）。
+  // Look up the system's reduced motion setting once and update it on change; matchMedia per control and frame is costly on phones.
   const motionQuery=matchMedia('(prefers-reduced-motion: reduce)');let motionOff=motionQuery.matches;
   motionQuery.addEventListener?.('change',()=>{motionOff=motionQuery.matches;});
   const reduced=()=>motionOff||document.documentElement.hasAttribute('data-reduce-motion');
   const kindOf=el=>el.matches(RANGE)?'range':el.matches(SEGMENTS)?'segments':'switch';
   const checkedOf=el=>el instanceof HTMLInputElement?el.checked:el.getAttribute('aria-checked')==='true';
   const activeOf=el=>[...el.children].find(b=>b.matches('.active,[aria-checked=true],[aria-pressed=true],[aria-current=page]'));
-  // 原生元件外包一層定位用的容器（input 不能放子元素）；按鈕、分段直接放進自己裡面。
+  // Wrap native inputs, which cannot have children, in a positioned container; buttons and segments hold the canvas themselves.
   function mount(v){
     const host=v.host,canvas=document.createElement('canvas');
     canvas.className='lgc-canvas';canvas.setAttribute('aria-hidden','true');
@@ -738,22 +755,22 @@ void main(){
     if(S.dead||S.byHost.has(host)||!host.isConnected)return;
     if(!setup())return;
     const kind=kindOf(host);
-    if(kind==='range'&&host.classList.contains('hue'))return;   // 色相條是漸層色票，保留原生
+    if(kind==='range'&&host.classList.contains('hue'))return;   // hue sliders are a gradient of swatches: keep them native
     const v={host,kind,pos:{x:0,v:0},press:{x:0,v:0},ix:{x:0,v:0},iw:{x:0,v:0},pressed:false,dirty:true,until:0,init:false,stretch:0};
     const before=memory.get(keyOf(host));
-    // 沿用的只有位置與動態；「按住」不沿用。頁面若在放開的那一刻重繪（iPhone 的 change 早於 pointerup），新元件收不到放開，
-    // 會一直停在按住的大透鏡。按壓的彈簧值照舊，從原本的大小縮回去。
+    // Keep only position and motion, not the pressed state. If the page repaints at release (iPhone fires change before pointerup), the new element never sees
+    // the release and would stay enlarged. The press spring keeps its value and shrinks back from there.
     if(before&&performance.now()-before.at<2000){Object.assign(v,before);v.pressed=false;v.init=true;memory.delete(keyOf(host));}
     S.byHost.set(host,v);S.views.add(v);mount(v);host.setAttribute('data-lgc','on');
     S.sizes?.observe(host);
-    // 只重畫有動作的那個控制項，其他控制項不跟著每格重畫。
+    // Redraw only the control in motion.
     const down=event=>{if(event.button>0||host.matches(':disabled,[aria-disabled=true]'))return;v.pressed=true;kick(450,v);};
     const up=()=>{if(!v.pressed)return;v.pressed=false;kick(450,v);};
     host.addEventListener('pointerdown',down);
     for(const type of ['pointerup','pointercancel','pointerleave','lostpointercapture'])host.addEventListener(type,up);
     host.addEventListener('input',()=>kick(450,v));host.addEventListener('change',()=>kick(450,v));
-    // 程式直接改 checked（例如讀完狀態才勾上）不會發 input／change，開關會一直畫成舊狀態：
-    // 在這顆元件自己身上攔下 checked 的寫入，值有變就重畫；用 aria-checked 的開關看屬性。
+    // Setting checked from code fires no input or change event, so the switch would keep its old look: intercept writes to checked on this element and
+    // redraw if the value changed. Switches using aria-checked are watched by attribute.
     let watch=null;
     if(kind==='switch'){
       if(host instanceof HTMLInputElement){const own=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'checked');
@@ -769,8 +786,8 @@ void main(){
     v.host.removeAttribute('data-lgc');v.canvas?.remove();
     if(v.wrap&&v.wrap.isConnected){v.wrap.before(v.host);v.wrap.remove();}
   }
-  // 下拉選單換成分段（參考網站的 Tabs）：select[data-tabs] 藏起來，後面放一排 role=radio 的按鈕；點選時改 select 的值並送出 change，
-  // 程式設定 select.value 時分段跟著更新，原本讀寫 select 的程式不必改。option 有 data-short 時按鈕顯示短字、完整文字放在說明。
+  // Turn a dropdown into segments: select[data-tabs] is hidden and followed by role=radio buttons. Clicking one sets the select and fires change; setting
+  // select.value from code updates the segments, so existing code keeps working. With data-short the button shows the short text and the full one as a title.
   function tabsFor(select){
     if(select.lgcTabs)return select.lgcTabs;
     const group=document.createElement('div'),label=select.closest('label');group.className='segments lgc-tabs';group.setAttribute('role','radiogroup');
@@ -789,7 +806,7 @@ void main(){
     const own=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value');
     Object.defineProperty(select,'value',{configurable:true,get(){return own.get.call(this);},set(value){own.set.call(this,value);sync();}});
     select.addEventListener('change',sync);
-    // 選單被停用（例如儲存中）時分段一起停用；分段按鈕不歸頁面自己的鎖定規則管。
+    // When the select is disabled (e.g. while saving), disable the segments too.
     const mirror=()=>{for(const b of group.querySelectorAll(':scope>button'))b.disabled=select.disabled;};
     new MutationObserver(mirror).observe(select,{attributes:true,attributeFilter:['disabled']});mirror();
     select.hidden=true;select.tabIndex=-1;(label||select).after(group);select.lgcTabs=group;sync();return group;
@@ -800,7 +817,7 @@ void main(){
     for(const el of root.querySelectorAll(ALL))attach(el);
     for(const v of S.views)if(!v.host.isConnected){remember(v);S.views.delete(v);S.byHost.delete(v.host);}
   }
-  // 觀察一個根（文件或 shadow root）：新出現的控制項自動接上，狀態屬性變了就重畫。
+  // Watch a root (document or shadow root): new controls attach by themselves and state changes redraw.
   function observe(root){
     if(!root||S.roots.has(root)||S.dead)return;
     S.roots.add(root);
@@ -833,10 +850,10 @@ void main(){
     }
     if(busy)S.frame=requestAnimationFrame(tick);else S.last=0;
   }
-  // 各元件的動態：位置與按壓都是彈簧；減少動態時直接到位。
+  // Motion: position and press are springs; with reduced motion they jump to the target.
   function step(v,dt){
     const snap=reduced()||!v.init;
-    // 減少動態效果：不算折射，按住也維持磨砂膠囊（不變成清透透鏡）。
+    // Reduced motion: no refraction, and a pressed control stays a frosted pill.
     const held=reduced()?0:v.pressed?1:0;
     let moving=false;
     if(v.kind==='switch'){
@@ -867,15 +884,15 @@ void main(){
   function rounded(ctx,x,y,w,h,r){r=Math.max(0,Math.min(r,w/2,h/2));ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
     ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
   function fontOf(el){const s=getComputedStyle(el);return s.fontStyle+' '+s.fontWeight+' '+s.fontSize+' '+s.fontFamily;}
-  // 每個元件：畫布的設計單位、邊界與畫出的內容，回傳透鏡參數。
+  // Per control: the canvas's design unit, margins and content; returns the lens parameters.
   function layout(v){
     const r=v.host.getBoundingClientRect();
     if(v.kind==='switch'){
-      // 參考實作 Switch：軌道 137×60 單位、圓鈕 81×51，大小只看高度（CSS 以 aspect-ratio 137/60 定寬）；元件被擠窄時圓鈕跟著縮，不會變成圓形。
+      // Reference Switch: a 137x60 unit track and an 81x51 knob, sized by height (CSS sets the width by aspect-ratio 137/60). When squeezed the knob shrinks along.
       const unit=r.height/60,tw=r.width/unit,knobH=51,knobW=Math.min(81,tw*81/137),pad=(60-knobH)/2,lensScale=1.55;
       return {r,unit,margin:{x:60,top:50,bottom:130},draw(bg,fg,m){
         bg.save();bg.scale(unit,unit);
-        // 軌道顏色取自 CSS 變數 --lgc-off／--lgc-on（原生軌道已隱藏），依位置淡入。
+        // Track colors come from --lgc-off and --lgc-on (the native track is hidden) and fade by position.
         rounded(bg,m.x,m.top,tw,60,30);bg.fillStyle=css(v.host,'--lgc-off').trim()||'rgba(120,120,128,.32)';bg.fill();
         bg.globalAlpha=saturate(v.pos.x);bg.fillStyle=css(v.host,'--lgc-on').trim()||'#34c759';bg.fill();bg.globalAlpha=1;bg.restore();
         const k=knobH*lensScale/120,o={...scaled(OPTICS,k),refraction:26,cornerRadius:999};
@@ -884,8 +901,8 @@ void main(){
       }};
     }
     if(v.kind==='range'){
-      // 參考實作 RangeSlider：軌道 32 單位、靜止拇指 132×68、按住 245×120；1 單位＝軌道高度（--lgc-track-h，預設 12px）÷32。
-      // 元件高度由 CSS 設為 68 單位＋8px，拇指比軌道高；軌道與拇指都在元件的垂直中線。
+      // Reference RangeSlider: track 32 units, thumb 132x68 at rest and 245x120 pressed; 1 unit = track height (--lgc-track-h, default 12px) / 32.
+      // CSS sets the element's height to 68 units + 8px. Track and thumb share its vertical center.
       const TRACK=32,unit=(parseFloat(css(v.host,'--lgc-track-h'))||12)/TRACK,len=r.width/unit,mid=r.height/2/unit;
       v.lengthU=len;
       const REST={w:132,h:68},LENS={w:245,h:120};
@@ -900,7 +917,7 @@ void main(){
         return {...lens,x:m.x+x,y,sx:1+Math.abs(v.stretch),sy:1-Math.abs(v.stretch)*.45,shift:v.stretch*-60};
       }};
     }
-    // 分段：1 設計單位 = 1 CSS px。底色與文字畫進 bg（被透鏡折射），文字也畫進 fg（霧白膠囊上的清楚文字）。
+    // Segments: 1 design unit = 1 CSS px. Fill and text go into bg, which the lens refracts; text also goes into fg, sharp on the frosted pill.
     const unit=1,s=getComputedStyle(v.host),radius=parseFloat(s.borderTopLeftRadius)||8;
     return {r,unit,margin:{x:16,top:16,bottom:34},draw(bg,fg,m){
       rounded(bg,m.x,m.top,r.width,r.height,radius);bg.fillStyle=s.getPropertyValue('--lgc-track').trim()||'rgba(120,120,128,.2)';bg.fill();
@@ -952,7 +969,7 @@ void main(){
     gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
     v.ctx.setTransform(1,0,0,1,0,0);v.ctx.clearRect(0,0,W,H);
     v.ctx.drawImage(S.canvas,0,0,W,H,0,0,W,H);
-    v.lens={x:lens.x*u-m.x*u,y:lens.y*u-m.top*u,hx:lens.hx*u,hy:lens.hy*u,frost:lens.frost};   // 測試用：透鏡在元件座標中的位置
+    v.lens={x:lens.x*u-m.x*u,y:lens.y*u-m.top*u,hx:lens.hx*u,hy:lens.hy*u,frost:lens.frost};   // for tests: the lens position in element coordinates
   }
   window.LiquidGlassControls={
     get ok(){return !S.dead&&!!setup();},
@@ -963,10 +980,10 @@ void main(){
 })();
 /* liquid-glass-controls:end */
 /* liquid-glass-tabs:begin */
-// 分頁列透鏡（LiquidGlassTabs）：.glass-tabs 裡的分頁按鈕本身透明，每排分頁只有一顆選中色的玻璃透鏡（.tab-lens），切換時滑到新的那格。
-// 透鏡是普通元素：折射由面板玻璃引擎（LiquidGlassGL）畫，沒有 WebGL 時是 CSS 磨砂。
-// 滑動用 Web Animations，不用 CSS 過渡：切頁時若頁面在同一刻把分頁列短暫算成不顯示，CSS 過渡不會啟動、透鏡會直接跳過去。
-// 分頁列每次重畫都換新元素時，沿用 1.5 秒內同一排（aria-label）上次的位置，再滑到新位置。
+// Tab bar lens (LiquidGlassTabs): buttons in .glass-tabs are transparent and each bar has one tinted glass lens (.tab-lens) that slides to the selected tab.
+// The lens is an ordinary element: LiquidGlassGL draws its refraction, and without WebGL it is CSS frost.
+// It slides with Web Animations rather than CSS transitions, which do not start if the page hides the bar for an instant while switching.
+// If the page replaces the bar on every repaint, the lens starts from where the same bar (aria-label) was within the last 1.5 seconds.
 (()=>{
   'use strict';
   if(window.LiquidGlassTabs)return;
@@ -977,24 +994,29 @@ void main(){
   const frame=box=>({transform:'translate('+box.x+'px,'+box.y+'px)',width:box.w+'px',height:box.h+'px'});
   const put=(lens,box)=>{Object.assign(lens.style,frame(box));lens.lgBox=box;};
   const same=(a,b)=>a&&b&&a.x===b.x&&a.y===b.y&&a.w===b.w&&a.h===b.h;
-  // 正在滑動時從目前看到的位置接著滑（連點兩個分頁不會先跳回去）。
+  // While sliding, continue from the position currently seen, so a second click does not jump back.
   function seen(bar,lens){
     if(lens.lgAnim?.playState!=='running')return lens.lgBox;
     const r=lens.getBoundingClientRect(),b=bar.getBoundingClientRect();
     return {x:r.left-b.left-bar.clientLeft+bar.scrollLeft,y:r.top-b.top-bar.clientTop+bar.scrollTop,w:r.width,h:r.height};
   }
-  // 緩動帶回彈，滑向最邊上的分頁時透鏡會衝過頭；分頁列若是可橫向捲動的容器，
-  // 衝出去的那段會撐出捲動寬度，捲軸閃一下。原本不需要捲動的分頁列在滑動期間改為 overflow:hidden（可捲動區本來就裁在邊緣，畫面不變），結束後還原。
+  // The easing overshoots, so at the outermost tab the lens would widen a scrollable bar and flash a scrollbar. Bars that need no scrolling get
+  // overflow:hidden while the lens slides; it is restored afterwards.
   function clip(bar,lens,anim){
     const s=getComputedStyle(bar);
     if(bar.lgClip==null){
       if(!/auto|scroll/.test(s.overflowX+' '+s.overflowY))return;
-      if(bar.scrollWidth>bar.clientWidth+1||bar.scrollHeight>bar.clientHeight+1)return;   // 本來就要捲動：不動
+      if(bar.scrollWidth>bar.clientWidth+1||bar.scrollHeight>bar.clientHeight+1)return;   // it scrolls anyway: leave it
       bar.lgClip=bar.style.overflow;
     }
     bar.style.overflow='hidden';
     const done=()=>{if(lens.lgAnim!==anim||bar.lgClip==null)return;bar.style.overflow=bar.lgClip;bar.lgClip=null;};
     anim.finished.then(done,done);
+  }
+  // When the bar is wider than the screen, center the selected tab if it is not fully visible. Only when the selection changes or the bar is rebuilt, so it never fights the user's own scrolling.
+  function reveal(bar,box){
+    if(bar.scrollWidth<=bar.clientWidth+1)return;
+    if(box.x<bar.scrollLeft||box.x+box.w>bar.scrollLeft+bar.clientWidth)bar.scrollLeft=box.x-(bar.clientWidth-box.w)/2;
   }
   function place(bar,snap){
     const lens=bar.lgTabLens;if(!lens||!bar.isConnected)return;
@@ -1004,33 +1026,35 @@ void main(){
     const from=snap||lens.hidden||reduced()?null:seen(bar,lens);
     if(lens.hidden)lens.hidden=false;
     lens.style.borderRadius=getComputedStyle(on).borderRadius;
-    // 目的地沒變就不動：分頁列尺寸變動（ResizeObserver）會在滑動途中再呼叫一次，不能把正在播的滑動取消掉。
+    // Same target: do nothing. ResizeObserver calls this again while sliding and must not cancel the animation.
     if(same(box,lens.lgBox))return;
-    lens.lgAnim?.cancel();put(lens,box);
+    lens.lgAnim?.cancel();put(lens,box);reveal(bar,box);
     if(from&&!same(from,box)&&lens.animate){
       lens.lgAnim=lens.animate([frame(from),frame(box)],{duration:450,easing:'cubic-bezier(.3,1.3,.5,1)'});
       clip(bar,lens,lens.lgAnim);
       window.LiquidGlassGL?.kick?.(550);
     }
-    last.set(keyOf(bar),{...box,at:performance.now()});
+    last.set(keyOf(bar),{...box,left:bar.scrollLeft,at:performance.now()});
   }
   const sizes=window.ResizeObserver?new ResizeObserver(list=>{for(const e of list)place(e.target,true);}):null;
   function attach(bar){
     if(bar.lgTabLens)return;
     const lens=document.createElement('span');lens.className='tab-lens';lens.setAttribute('aria-hidden','true');lens.hidden=true;
     bar.prepend(lens);bar.lgTabLens=lens;bar.setAttribute('data-lens','');bars.add(bar);
-    const before=last.get(keyOf(bar));
-    if(before&&performance.now()-before.at<1500&&!reduced()){lens.hidden=false;put(lens,before);place(bar,false);}
+    const before=last.get(keyOf(bar)),fresh=before&&performance.now()-before.at<1500;
+    if(fresh&&before.left)bar.scrollLeft=before.left;   // a rebuilt bar starts at the far left: restore it, then place() decides
+    bar.addEventListener('scroll',()=>{bar.lgLeft=bar.scrollLeft;},{passive:true});
+    if(fresh&&!reduced()){lens.hidden=false;put(lens,before);place(bar,false);}
     else place(bar,true);
     new MutationObserver(list=>{if(list.some(r=>r.target!==lens))place(bar,false);})
       .observe(bar,{subtree:true,attributes:true,attributeFilter:['class','aria-current','aria-selected','aria-pressed','hidden']});
     sizes?.observe(bar);
   }
   function scan(root=document){
-    // 先記下剛被換掉的分頁列（透鏡最後的位置、換掉的時間），再掛新的：新的一排從這裡滑過去。
-    // 時間以「被換掉」為準，不是「上次移動」：在同一個分頁停多久都一樣會滑。
+    // Remember where the lens of a replaced bar was and when it was replaced, then attach the new one, which slides from there.
+    // The time counts from the replacement, not the last move, so it slides however long the tab was open.
     for(const bar of bars)if(!bar.isConnected){bars.delete(bar);sizes?.unobserve(bar);
-      const box=bar.lgTabLens?.lgBox;if(box&&!bar.lgTabLens.hidden)last.set(keyOf(bar),{...box,at:performance.now()});}
+      const box=bar.lgTabLens?.lgBox;if(box&&!bar.lgTabLens.hidden)last.set(keyOf(bar),{...box,left:bar.lgLeft||0,at:performance.now()});}
     for(const bar of root.querySelectorAll(BAR))attach(bar);
   }
   let pending=0;
@@ -1038,8 +1062,8 @@ void main(){
     scan();
     new MutationObserver(()=>{if(!pending)pending=requestAnimationFrame(()=>{pending=0;scan();});})
       .observe(document.documentElement,{childList:true,subtree:true});
-    // 有些頁面切換分頁時會同步發一個 resize：那時選中的分頁已經換了，直接對齊會搶在滑動之前、透鏡看起來是跳過去的。
-    // 等下一幀再對齊：滑動已經開始、目的地相同就不動；真的改變視窗大小時才會直接對齊到新位置。
+    // Some pages fire resize while switching tabs, when the selection has already changed; aligning at once would beat the slide and look like a jump.
+    // Wait a frame: a slide that has started keeps its target, and a real resize still aligns directly.
     let sizing=0;addEventListener('resize',()=>{cancelAnimationFrame(sizing);sizing=requestAnimationFrame(()=>{for(const bar of bars)place(bar,true);});});
     document.fonts?.ready.then(()=>{for(const bar of bars)place(bar,true);});
   }

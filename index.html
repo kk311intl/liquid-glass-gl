@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Liquid Glass GL 示範</title>
 <style>
-/* ---- 引擎需要的樣式（照抄即可） ---- */
+/* ---- Styles the engine needs (copy as they are) ---- */
 .lg-lens{display:none}
 [data-lg]>.lg-lens{display:block;position:absolute!important;inset:auto;z-index:-2!important;margin:0!important;padding:0!important;border:0!important;
   overflow:hidden;pointer-events:none;transform:none!important}
@@ -17,7 +17,7 @@
 [data-lg]>.lg-lens.lg-sticky>canvas{position:absolute}
 .lg-stage{display:block;position:fixed;left:0;top:0;z-index:-1;margin:0;border:0;pointer-events:none}
 [data-lg~=flow]{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
-/* 元件玻璃（開關、滑桿） */
+/* Glass controls (switch, slider) */
 .lgc-canvas{position:absolute;pointer-events:none;z-index:3}
 .lgc-wrap{position:relative;display:inline-flex;vertical-align:middle;flex:0 0 auto;align-items:center;align-self:center}
 .lgc-wrap.lgc-range{display:block;width:100%}
@@ -27,15 +27,15 @@ input.ios-switch[data-lgc=on]{background:transparent!important;aspect-ratio:137/
 .ios-range[data-lgc=on]{background:transparent!important;height:calc(var(--lgc-track-h)*2.125 + 8px)!important}
 .ios-range[data-lgc=on]::-webkit-slider-thumb{opacity:0}
 .ios-range[data-lgc=on]::-moz-range-thumb{opacity:0}
-/* 分頁列透鏡 */
+/* Tab bar lens */
 .glass-tabs{position:relative}
 .glass-tabs>.tab-lens{position:absolute;left:0;top:0;z-index:0;box-sizing:border-box;margin:0;pointer-events:none}
 .glass-tabs>.tab-lens[hidden]{display:none}
 
-/* ---- 示範頁自己的外觀 ---- */
+/* ---- Look of this demo page ---- */
 :root{color-scheme:dark;--glass:blur(14px) saturate(1.6)}
 *{box-sizing:border-box}
-/* body 不要設不透明底色：它會蓋住 z-index 為負的桌布與玻璃畫布。 */
+/* Keep body free of an opaque background: it would cover the wallpaper and glass canvas, which have a negative z-index. */
 html{background:#0b1020}
 body{margin:0;color:#fff;font:16px/1.6 system-ui,-apple-system,"Segoe UI","PingFang TC","Microsoft JhengHei",sans-serif}
 .wallpaper{position:fixed;inset:0;z-index:-2;background-color:#0b1020;background-image:
@@ -119,7 +119,7 @@ main{max-width:860px;margin:0 auto;padding:48px 20px 120px;display:grid;gap:20px
   LiquidGlassGL.onFail(() => { status.textContent = 'WebGL 玻璃已停用，改用 CSS 磨砂。'; });
   LiquidGlassControls.observe(document);
 
-  // 分頁切換：只改 .active，透鏡由 LiquidGlassTabs 滑過去。
+  // Switching tabs only changes .active; LiquidGlassTabs slides the lens there.
   for (const tab of document.querySelectorAll('.glass-tabs > button')) {
     tab.addEventListener('click', () => {
       for (const other of tab.parentNode.querySelectorAll('button')) other.classList.toggle('active', other === tab);

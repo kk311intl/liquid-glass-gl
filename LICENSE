@@ -22,8 +22,8 @@ SOFTWARE.
 
 ---
 
-glass.js 中 LiquidGlassControls 的透鏡著色器與彈簧移植自
-bilalgursen/liquid-glass（https://github.com/bilalgursen/liquid-glass），原授權如下：
+The lens shader and springs of LiquidGlassControls in glass.js are ported from
+bilalgursen/liquid-glass (https://github.com/bilalgursen/liquid-glass), licensed as follows:
 
 MIT License
 
