@@ -262,3 +262,4 @@ It needs WebGL2 and CSS `:has()`, which recent Chrome, Edge, Safari and Firefox 
 The lighting follows [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass) (MIT); the lens shader and springs of the controls are ported from it.
 
 © 2026 kk311intl, licensed under [MIT](LICENSE).
+
